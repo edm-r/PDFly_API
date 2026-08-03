@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Environnements virtuels
+venv/
+.venv/
+env/
+ENV/
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+staticfiles/
+media/
+*.log
+
+# Celery
+celerybeat-schedule*
+celerybeat.pid
+
+# Variables d'environnement
+.env
+.env.*
+!.env.example
+
+# Tests / couverture
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Editeurs / OS
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
