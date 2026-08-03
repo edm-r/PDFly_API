@@ -1,0 +1,149 @@
+import os
+import shutil
+from django.conf import settings
+
+
+def validate_pdf_file(file):
+    max_size = getattr(settings, 'PDFLY_MAX_FILE_SIZE', 50 * 1024 * 1024)
+    if file.size > max_size:
+        max_mb = max_size // (1024 * 1024)
+        raise ValueError(
+            f'Le fichier depasse la taille maximale autorisee ({max_mb} Mo).'
+        )
+
+    file.seek(0)
+    header = file.read(2048)
+    file.seek(0)
+
+    try:
+        import magic
+        mime = magic.from_buffer(header, mime=True)
+    except ImportError:
+        # libmagic non disponible : fallback sur la signature des octets PDF
+        mime = 'application/pdf' if header.startswith(b'%PDF') else 'unknown'
+
+    if mime != 'application/pdf':
+        raise ValueError(
+            f"Le fichier \"{file.name}\" n'est pas un PDF valide."
+        )
+
+
+def validate_upload_batch(files, existing_count=0, existing_size=0):
+    """Valide le lot d'uploads (nombre, taille cumulee, type MIME reel)."""
+    if not files:
+        raise ValueError('Aucun fichier fourni.')
+
+    max_files = getattr(settings, 'PDFLY_MAX_FILES', 20)
+    if existing_count + len(files) > max_files:
+        raise ValueError(
+            f'Le nombre de fichiers depasse la limite autorisee '
+            f'({max_files} fichiers maximum).'
+        )
+
+    max_total = getattr(settings, 'PDFLY_MAX_TOTAL_SIZE', 200 * 1024 * 1024)
+    if existing_size + sum(f.size for f in files) > max_total:
+        max_mb = max_total // (1024 * 1024)
+        raise ValueError(
+            f'La taille totale des fichiers depasse {max_mb} Mo.'
+        )
+
+    for f in files:
+        validate_pdf_file(f)
+
+
+def persist_input_files(operation, files, start_index=0):
+    """
+    Ecrit les fichiers dans l'espace de travail de l'operation, cree les
+    InputFile correspondants et genere les vignettes.
+    Leve ValueError si un fichier est protege par mot de passe.
+    """
+    from .models import InputFile
+
+    work_dir = ensure_operation_dir(operation.id)
+    inputs_dir = os.path.join(work_dir, 'inputs')
+    thumbs_dir = os.path.join(work_dir, 'thumbnails')
+
+    created = []
+    for offset, file in enumerate(files):
+        idx = start_index + offset
+        file_path = os.path.join(inputs_dir, f'input_{idx}_{file.name}')
+
+        with open(file_path, 'wb') as dest:
+            for chunk in file.chunks():
+                dest.write(chunk)
+
+        if check_pdf_encrypted(file_path):
+            raise ValueError(
+                f'Le fichier "{file.name}" est protege par un mot de passe. '
+                f'Veuillez fournir un fichier deverrouille.'
+            )
+
+        input_file = InputFile.objects.create(
+            operation=operation,
+            original_filename=file.name,
+            storage_path=file_path,
+            order_index=idx,
+            page_count=get_pdf_page_count(file_path),
+        )
+        created.append(input_file)
+
+        generate_thumbnail(
+            file_path, os.path.join(thumbs_dir, f'thumb_{input_file.id}.jpg')
+        )
+
+    return created
+
+
+def get_operation_dir(operation_id):
+    temp_root = getattr(settings, 'PDFLY_TEMP_ROOT', '/tmp/pdfly')
+    return os.path.join(temp_root, str(operation_id))
+
+
+def ensure_operation_dir(operation_id):
+    path = get_operation_dir(operation_id)
+    os.makedirs(path, exist_ok=True)
+    inputs_dir = os.path.join(path, 'inputs')
+    thumbs_dir = os.path.join(path, 'thumbnails')
+    os.makedirs(inputs_dir, exist_ok=True)
+    os.makedirs(thumbs_dir, exist_ok=True)
+    return path
+
+
+def purge_operation_files(operation_id):
+    path = get_operation_dir(operation_id)
+    if os.path.exists(path):
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def generate_thumbnail(pdf_path, output_path, size=(280, 396)):
+    try:
+        from pdf2image import convert_from_path
+        pages = convert_from_path(
+            pdf_path, first_page=1, last_page=1, size=size
+        )
+        if pages:
+            pages[0].save(output_path, 'JPEG', quality=85)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def get_pdf_page_count(pdf_path):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(pdf_path)
+        if reader.is_encrypted:
+            return None
+        return len(reader.pages)
+    except Exception:
+        return None
+
+
+def check_pdf_encrypted(pdf_path):
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(pdf_path)
+        return reader.is_encrypted
+    except Exception:
+        return False
