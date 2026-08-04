@@ -25,6 +25,11 @@ INSTALLED_APPS = [
     'core',
     'merge',
     'watermark',
+    'compress',
+    'split',
+    'rotate',
+    'protect',
+    'extract',
 ]  # noqa: E501
 
 MIDDLEWARE = [

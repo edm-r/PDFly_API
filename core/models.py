@@ -14,9 +14,19 @@ def default_expires_at():
 class Operation(models.Model):
     TYPE_MERGE = 'merge'
     TYPE_WATERMARK = 'watermark'
+    TYPE_COMPRESS = 'compress'
+    TYPE_SPLIT = 'split'
+    TYPE_ROTATE = 'rotate'
+    TYPE_PROTECT = 'protect'
+    TYPE_EXTRACT = 'extract'
     TYPE_CHOICES = [
         (TYPE_MERGE, 'Merge'),
         (TYPE_WATERMARK, 'Watermark'),
+        (TYPE_COMPRESS, 'Compress'),
+        (TYPE_SPLIT, 'Split'),
+        (TYPE_ROTATE, 'Rotate'),
+        (TYPE_PROTECT, 'Protect'),
+        (TYPE_EXTRACT, 'Extract'),
     ]
 
     STATUS_PENDING = 'pending'
@@ -70,3 +80,27 @@ class InputFile(models.Model):
 
     def __str__(self):
         return f'{self.original_filename} (op={self.operation_id})'
+
+
+class OutputFile(models.Model):
+    """
+    Fichier PDF produit en sortie d'une operation pouvant generer plusieurs
+    resultats (decoupage, compression multi-fichiers). Les operations a
+    resultat unique (fusion, filigrane, rotation) ecrivent directement un
+    result.pdf dans le repertoire de travail et n'utilisent pas ce modele.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    operation = models.ForeignKey(
+        Operation, on_delete=models.CASCADE, related_name='output_files'
+    )
+    filename = models.CharField(max_length=255)
+    storage_path = models.CharField(max_length=1000)
+    order_index = models.IntegerField(default=0)
+    page_count = models.IntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['order_index']
+
+    def __str__(self):
+        return f'{self.filename} (op={self.operation_id})'

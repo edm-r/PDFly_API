@@ -51,11 +51,16 @@ def validate_upload_batch(files, existing_count=0, existing_size=0):
         validate_pdf_file(f)
 
 
-def persist_input_files(operation, files, start_index=0):
+def persist_input_files(
+    operation, files, start_index=0, reject_encrypted=True
+):
     """
     Ecrit les fichiers dans l'espace de travail de l'operation, cree les
     InputFile correspondants et genere les vignettes.
-    Leve ValueError si un fichier est protege par mot de passe.
+    Leve ValueError si un fichier est protege par mot de passe et que
+    reject_encrypted est vrai. Le module protection/deverrouillage est le
+    seul a devoir passer reject_encrypted=False (action deverrouiller),
+    puisqu'il a justement besoin d'accepter un fichier chiffre en entree.
     """
     from .models import InputFile
 
@@ -72,7 +77,7 @@ def persist_input_files(operation, files, start_index=0):
             for chunk in file.chunks():
                 dest.write(chunk)
 
-        if check_pdf_encrypted(file_path):
+        if reject_encrypted and check_pdf_encrypted(file_path):
             raise ValueError(
                 f'Le fichier "{file.name}" est protege par un mot de passe. '
                 f'Veuillez fournir un fichier deverrouille.'
@@ -147,3 +152,67 @@ def check_pdf_encrypted(pdf_path):
         return reader.is_encrypted
     except Exception:
         return False
+
+
+GHOSTSCRIPT_PROFILES = {
+    'low': '/printer',
+    'balanced': '/ebook',
+    'maximum': '/screen',
+}
+
+
+def compress_with_ghostscript(input_path, output_path, level, timeout):
+    """
+    Compresse un PDF via Ghostscript en re-encodant/sous-echantillonnant
+    les images embarquees. Leve RuntimeError si Ghostscript est absent ou
+    si le sous-processus echoue.
+    """
+    import subprocess
+
+    gs_bin = shutil.which('gs')
+    if not gs_bin:
+        raise RuntimeError(
+            'Ghostscript est requis pour la compression. Installez-le avec : '
+            'apt-get install ghostscript (Linux) ou brew install ghostscript '
+            '(macOS).'
+        )
+
+    profile = GHOSTSCRIPT_PROFILES.get(level, '/ebook')
+    cmd = [
+        gs_bin,
+        '-sDEVICE=pdfwrite',
+        '-dCompatibilityLevel=1.4',
+        f'-dPDFSETTINGS={profile}',
+        '-dNOPAUSE',
+        '-dQUIET',
+        '-dBATCH',
+        '-dSAFER',
+        f'-sOutputFile={output_path}',
+        input_path,
+    ]
+
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(
+            'La compression a depasse le delai maximal autorise.'
+        )
+
+    if result.returncode != 0 or not os.path.exists(output_path):
+        stderr = result.stderr.decode('utf-8', errors='ignore')[:300]
+        raise RuntimeError(f'La compression a echoue : {stderr}')
+
+
+def compress_lossless(input_path, output_path):
+    """Optimise la structure du PDF sans re-encoder les images (pikepdf)."""
+    import pikepdf
+
+    with pikepdf.open(input_path) as pdf:
+        pdf.save(output_path)
+
+
+def read_pdf_page_count(pdf_path):
+    from pypdf import PdfReader
+    return len(PdfReader(pdf_path).pages)
