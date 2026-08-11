@@ -19,6 +19,7 @@ class Operation(models.Model):
     TYPE_ROTATE = 'rotate'
     TYPE_PROTECT = 'protect'
     TYPE_EXTRACT = 'extract'
+    TYPE_METADATA = 'metadata'
     TYPE_CHOICES = [
         (TYPE_MERGE, 'Merge'),
         (TYPE_WATERMARK, 'Watermark'),
@@ -27,6 +28,7 @@ class Operation(models.Model):
         (TYPE_ROTATE, 'Rotate'),
         (TYPE_PROTECT, 'Protect'),
         (TYPE_EXTRACT, 'Extract'),
+        (TYPE_METADATA, 'Metadata'),
     ]
 
     STATUS_PENDING = 'pending'

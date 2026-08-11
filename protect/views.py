@@ -224,6 +224,11 @@ class ProtectOperationViewFileView(APIView):
 
         result_path = os.path.join(operation.get_work_dir(), 'result.pdf')
         if not os.path.exists(result_path):
+            # Cet endpoint n'est jamais atteint pour l'action proteger
+            # (bloque plus haut) ni pour un deverrouillage multi-fichiers
+            # (restreint a un seul fichier a la creation) : l'absence du
+            # fichier ici est donc une veritable anomalie, jamais un cas
+            # multi-fichiers a orienter vers le telechargement groupe.
             return Response(
                 {'error': 'Fichier resultat introuvable.'},
                 status=status.HTTP_404_NOT_FOUND,
@@ -253,8 +258,17 @@ class ProtectOperationDownloadView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        result_path = os.path.join(operation.get_work_dir(), 'result.pdf')
-        if not os.path.exists(result_path):
+        work_dir = operation.get_work_dir()
+        pdf_path = os.path.join(work_dir, 'result.pdf')
+        zip_path = os.path.join(work_dir, 'result.zip')
+
+        if os.path.exists(pdf_path):
+            result_path = pdf_path
+            content_type = 'application/pdf'
+        elif os.path.exists(zip_path):
+            result_path = zip_path
+            content_type = 'application/zip'
+        else:
             return Response(
                 {'error': 'Fichier resultat introuvable.'},
                 status=status.HTTP_404_NOT_FOUND,
@@ -268,12 +282,14 @@ class ProtectOperationDownloadView(APIView):
         purge_operation_files(operation.id)
 
         config = ProtectConfig.objects.filter(operation=operation).first()
-        filename = (
-            'protected.pdf'
-            if (config and config.action == ProtectConfig.ACTION_PROTECT)
-            else 'unlocked.pdf'
-        )
+        is_protect = config and config.action == ProtectConfig.ACTION_PROTECT
+        if content_type == 'application/zip':
+            filename = 'protected.zip'
+        elif is_protect:
+            filename = 'protected.pdf'
+        else:
+            filename = 'unlocked.pdf'
 
-        response = HttpResponse(content, content_type='application/pdf')
+        response = HttpResponse(content, content_type=content_type)
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response

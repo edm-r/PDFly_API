@@ -6,7 +6,7 @@ from celery import shared_task
 def rotate_pdfs(self, operation_id):
     from pypdf import PdfReader, PdfWriter
     from core.models import Operation, InputFile
-    from core.utils import get_operation_dir
+    from core.utils import get_operation_dir, enforce_page_limit
     from .models import RotateConfig
 
     operation = None
@@ -23,6 +23,10 @@ def rotate_pdfs(self, operation_id):
         )
         if not input_files:
             raise ValueError('Aucun fichier a faire pivoter.')
+
+        enforce_page_limit(
+            sum((f.page_count or 0) for f in input_files)
+        )
 
         work_dir = get_operation_dir(operation_id)
         writer = PdfWriter()

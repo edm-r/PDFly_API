@@ -111,6 +111,90 @@ class WatermarkOperationCreateView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
+class WatermarkOperationFileDeleteView(APIView):
+    """Retire un fichier de l'operation avant lancement. Supprime reellement
+    la ligne InputFile et son fichier sur disque : sans cela, le traitement
+    porterait quand meme sur ce fichier au demarrage, puisque la tache
+    Celery travaille sur tous les InputFile persistes en base et non sur
+    une liste transmise par le frontend."""
+
+    def delete(self, request, pk, file_id):
+        try:
+            operation = Operation.objects.get(
+                id=pk, type=Operation.TYPE_WATERMARK
+            )
+        except Operation.DoesNotExist:
+            return Response(
+                {'error': 'Operation introuvable.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if operation.status == Operation.STATUS_PROCESSING:
+            return Response(
+                {'error': 'Impossible de modifier une operation en cours.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            input_file = InputFile.objects.get(id=file_id, operation=operation)
+        except InputFile.DoesNotExist:
+            return Response(
+                {'error': 'Fichier introuvable.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if os.path.exists(input_file.storage_path):
+            os.remove(input_file.storage_path)
+
+        thumb_path = os.path.join(
+            operation.get_work_dir(), 'thumbnails',
+            f'thumb_{input_file.id}.jpg',
+        )
+        if os.path.exists(thumb_path):
+            os.remove(thumb_path)
+
+        input_file.delete()
+
+        serializer = WatermarkOperationSerializer(operation)
+        return Response(serializer.data)
+
+
+class WatermarkOperationOrderView(APIView):
+    """Persiste l'ordre affiche cote frontend : la tache Celery concatene
+    les fichiers dans l'ordre `order_index`, pas dans l'ordre d'upload."""
+
+    def patch(self, request, pk):
+        try:
+            operation = Operation.objects.get(
+                id=pk, type=Operation.TYPE_WATERMARK
+            )
+        except Operation.DoesNotExist:
+            return Response(
+                {'error': 'Operation introuvable.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if operation.status not in (
+            Operation.STATUS_PENDING, Operation.STATUS_FAILED
+        ):
+            return Response(
+                {'error': 'Impossible de modifier une operation en cours.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        order_data = request.data.get('order', [])
+        for item in order_data:
+            file_id = item.get('id')
+            idx = item.get('order_index')
+            if file_id is not None and idx is not None:
+                InputFile.objects.filter(
+                    id=file_id, operation=operation
+                ).update(order_index=idx)
+
+        serializer = WatermarkOperationSerializer(operation)
+        return Response(serializer.data)
+
+
 class WatermarkOperationDetailView(APIView):
     def get(self, request, pk):
         try:

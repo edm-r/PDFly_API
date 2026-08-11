@@ -19,7 +19,8 @@ class CompressionConfigSerializer(serializers.ModelSerializer):
     class Meta:
         model = CompressionConfig
         fields = [
-            'compression_level', 'original_size_bytes', 'compressed_size_bytes'
+            'compression_level', 'original_size_bytes',
+            'compressed_size_bytes', 'used_jbig2_reencoding',
         ]
 
 

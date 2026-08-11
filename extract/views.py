@@ -14,7 +14,7 @@ from core.utils import (
 )
 from .models import ExtractConfig
 from .serializers import ExtractOperationSerializer
-from .tasks import extract_text, extract_images
+from .tasks import extract_text, extract_images, extract_searchable_pdf
 
 
 class UploadThrottle(AnonRateThrottle):
@@ -87,7 +87,9 @@ class ExtractOperationConfigView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        extract_mode = request.data.get('extract_mode', ExtractConfig.MODE_TEXT)
+        extract_mode = request.data.get(
+            'extract_mode', ExtractConfig.MODE_TEXT_CLASSIC
+        )
         valid_modes = [c[0] for c in ExtractConfig.MODE_CHOICES]
         if extract_mode not in valid_modes:
             return Response(
@@ -105,8 +107,19 @@ class ExtractOperationConfigView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        ocr_language = request.data.get(
+            'ocr_language', ExtractConfig.LANG_FRENCH
+        )
+        valid_languages = [c[0] for c in ExtractConfig.LANGUAGE_CHOICES]
+        if ocr_language not in valid_languages:
+            return Response(
+                {'error': "Langue d'OCR invalide."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         config.extract_mode = extract_mode
         config.output_format = output_format
+        config.ocr_language = ocr_language
         config.page_range = request.data.get('page_range', [])
         config.save()
 
@@ -143,6 +156,8 @@ class ExtractOperationStartView(APIView):
 
         if config.extract_mode == ExtractConfig.MODE_IMAGES:
             extract_images.delay(str(operation.id))
+        elif config.extract_mode == ExtractConfig.MODE_SEARCHABLE_PDF:
+            extract_searchable_pdf.delay(str(operation.id))
         else:
             extract_text.delay(str(operation.id))
 
@@ -150,8 +165,11 @@ class ExtractOperationStartView(APIView):
 
 
 class ExtractOperationViewFileView(APIView):
-    """Pour le mode texte : retourne le contenu extrait en texte brut pour
-    affichage direct dans l'interface, sans passer par une visionneuse PDF."""
+    """Pour les modes texte : retourne le contenu extrait en texte brut pour
+    affichage direct dans l'interface, sans passer par une visionneuse PDF.
+    Pour le mode PDF recherchable : retourne le PDF resultant pour affichage
+    dans la visionneuse integree, comme les autres modules produisant un
+    resultat PDF."""
 
     def get(self, request, pk):
         try:
@@ -166,8 +184,8 @@ class ExtractOperationViewFileView(APIView):
         if config and config.extract_mode == ExtractConfig.MODE_IMAGES:
             return Response(
                 {'error': (
-                    "La previsualisation textuelle n'est disponible que "
-                    "pour le mode extraction de texte."
+                    "La previsualisation n'est disponible que pour les "
+                    "modes texte et PDF recherchable."
                 )},
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -177,6 +195,22 @@ class ExtractOperationViewFileView(APIView):
                 {'error': "Le resultat n'est pas encore disponible."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        if config and config.extract_mode == ExtractConfig.MODE_SEARCHABLE_PDF:
+            pdf_path = os.path.join(operation.get_work_dir(), 'result.pdf')
+            if not os.path.exists(pdf_path):
+                return Response(
+                    {'error': 'Fichier resultat introuvable.'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            response = FileResponse(
+                open(pdf_path, 'rb'), content_type='application/pdf'
+            )
+            response['Content-Disposition'] = (
+                'inline; filename="searchable.pdf"'
+            )
+            response['Access-Control-Expose-Headers'] = 'Content-Disposition'
+            return response
 
         txt_path = os.path.join(operation.get_work_dir(), 'result.txt')
         if not os.path.exists(txt_path):
@@ -281,6 +315,7 @@ class ExtractOperationDownloadView(APIView):
                 'application/vnd.openxmlformats-officedocument'
                 '.wordprocessingml.document',
             ),
+            ('result.pdf', 'searchable.pdf', 'application/pdf'),
             ('result.zip', 'images.zip', 'application/zip'),
         ]
 

@@ -19,8 +19,8 @@ class ExtractConfigSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExtractConfig
         fields = [
-            'extract_mode', 'output_format', 'page_range',
-            'text_found', 'image_count',
+            'extract_mode', 'output_format', 'ocr_language', 'page_range',
+            'text_found', 'ocr_pages_count', 'image_count',
         ]
 
 

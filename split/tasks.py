@@ -19,7 +19,7 @@ def _extract_range(reader, writer_cls, start, end):
 def split_pdf(self, operation_id):
     from pypdf import PdfReader, PdfWriter
     from core.models import Operation, InputFile, OutputFile
-    from core.utils import get_operation_dir
+    from core.utils import get_operation_dir, enforce_page_limit
     from .models import SplitConfig
 
     operation = None
@@ -35,6 +35,8 @@ def split_pdf(self, operation_id):
 
         if not input_file:
             raise ValueError('Aucun fichier a decouper.')
+
+        enforce_page_limit(input_file.page_count or 0)
 
         work_dir = get_operation_dir(operation_id)
         outputs_dir = os.path.join(work_dir, 'outputs')

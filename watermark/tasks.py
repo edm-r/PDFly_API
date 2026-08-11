@@ -97,11 +97,14 @@ def _build_image_overlay(page_width, page_height, config):
     cx, cy = _get_anchor(
         float(page_width), float(page_height), config.position
     )
-    x = cx - draw_w / 2
-    y = cy - draw_h / 2
 
     c.saveState()
-    c.drawImage(img_reader, x, y, width=draw_w, height=draw_h, mask='auto')
+    c.translate(cx, cy)
+    c.rotate(config.rotation or 0.0)
+    c.drawImage(
+        img_reader, -draw_w / 2, -draw_h / 2,
+        width=draw_w, height=draw_h, mask='auto',
+    )
     c.restoreState()
 
     c.save()
@@ -181,7 +184,7 @@ def apply_watermark_to_single_page(
 @shared_task(name='watermark.tasks.apply_watermark', bind=True)
 def apply_watermark(self, operation_id):
     from core.models import Operation, InputFile
-    from core.utils import get_operation_dir
+    from core.utils import get_operation_dir, enforce_page_limit
     from .models import WatermarkConfig as WMConfig
 
     operation = None
@@ -198,6 +201,10 @@ def apply_watermark(self, operation_id):
 
         if not input_files.exists():
             raise ValueError('Aucun fichier a traiter.')
+
+        enforce_page_limit(
+            sum((f.page_count or 0) for f in input_files)
+        )
 
         from pypdf import PdfWriter
         writer = PdfWriter()

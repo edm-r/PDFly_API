@@ -99,6 +99,26 @@ def persist_input_files(
     return created
 
 
+def enforce_page_limit(total_pages, max_pages=None):
+    """
+    Leve ValueError si total_pages depasse la limite configuree
+    (PDFLY_MAX_PAGES, defaut 500). Protection generique contre le
+    traitement de documents ou de lots de documents pathologiquement
+    volumineux (deni de service par epuisement CPU/memoire), a appeler
+    par chaque tache avant d'entamer un traitement couteux (rendu,
+    compression, OCR...), pas seulement pour le module fusion qui
+    disposait deja de ce garde-fou.
+    """
+    max_pages = max_pages if max_pages is not None else getattr(
+        settings, 'PDFLY_MAX_PAGES', 500
+    )
+    if total_pages > max_pages:
+        raise ValueError(
+            f'Le nombre total de pages depasse la limite autorisee '
+            f'({max_pages} pages maximum).'
+        )
+
+
 def get_operation_dir(operation_id):
     temp_root = getattr(settings, 'PDFLY_TEMP_ROOT', '/tmp/pdfly')
     return os.path.join(temp_root, str(operation_id))
@@ -152,6 +172,43 @@ def check_pdf_encrypted(pdf_path):
         return reader.is_encrypted
     except Exception:
         return False
+
+
+# Dimensions en points PDF (1/72 pouce).
+PAGE_FORMAT_SIZES = {
+    'a4': (595.0, 842.0),
+    'letter': (612.0, 792.0),
+}
+
+
+def normalize_page_to_size(page, target_width, target_height):
+    """
+    Retourne une nouvelle page aux dimensions cibles exactes. Le contenu
+    de la page source est mis a l'echelle en preservant ses proportions
+    (jamais de deformation), puis centre sur la page cible : des marges
+    blanches completent l'espace restant si le ratio largeur/hauteur de
+    la page source differe du ratio cible, plutot que d'etirer le
+    contenu de facon disproportionnee (ce que ferait un simple
+    page.scale_to(width, height)).
+    """
+    from pypdf import PageObject, Transformation
+
+    source_width = float(page.mediabox.width)
+    source_height = float(page.mediabox.height)
+
+    if source_width <= 0 or source_height <= 0:
+        return page
+
+    scale = min(target_width / source_width, target_height / source_height)
+    tx = (target_width - source_width * scale) / 2
+    ty = (target_height - source_height * scale) / 2
+
+    blank = PageObject.create_blank_page(
+        width=target_width, height=target_height
+    )
+    transformation = Transformation().scale(scale, scale).translate(tx, ty)
+    blank.merge_transformed_page(page, transformation)
+    return blank
 
 
 GHOSTSCRIPT_PROFILES = {

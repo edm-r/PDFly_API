@@ -13,6 +13,16 @@ urlpatterns = [
         name='watermark-detail',
     ),
     path(
+        'operations/<uuid:pk>/files/<uuid:file_id>',
+        views.WatermarkOperationFileDeleteView.as_view(),
+        name='watermark-file-delete',
+    ),
+    path(
+        'operations/<uuid:pk>/order',
+        views.WatermarkOperationOrderView.as_view(),
+        name='watermark-order',
+    ),
+    path(
         'operations/<uuid:pk>/config',
         views.WatermarkOperationConfigView.as_view(),
         name='watermark-config',

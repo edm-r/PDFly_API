@@ -18,9 +18,19 @@ urlpatterns = [
         name='merge-add-files',
     ),
     path(
+        'operations/<uuid:pk>/files/<uuid:file_id>',
+        views.MergeOperationFileDeleteView.as_view(),
+        name='merge-file-delete',
+    ),
+    path(
         'operations/<uuid:pk>/order',
         views.MergeOperationOrderView.as_view(),
         name='merge-order',
+    ),
+    path(
+        'operations/<uuid:pk>/config',
+        views.MergeOperationConfigView.as_view(),
+        name='merge-config',
     ),
     path(
         'operations/<uuid:pk>/start',

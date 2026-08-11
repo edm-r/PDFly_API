@@ -3,13 +3,41 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY', 'dev-insecure-key-change-in-production'
-)
+_INSECURE_DEFAULT_KEY = 'dev-insecure-key-change-in-production'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', _INSECURE_DEFAULT_KEY)
 DEBUG = os.environ.get('DJANGO_DEBUG', 'true').lower() == 'true'
 ALLOWED_HOSTS = os.environ.get(
     'ALLOWED_HOSTS', 'localhost,127.0.0.1'
 ).split(',')
+
+# Garde-fou de demarrage : un DJANGO_SECRET_KEY explicite et distinct de la
+# valeur par defaut est obligatoire dès que DEBUG est desactive, plutot que
+# de laisser une instance de production tourner silencieusement avec une
+# cle secrete connue publiquement (ce depot etant lui-meme public/partage).
+if not DEBUG and SECRET_KEY == _INSECURE_DEFAULT_KEY:
+    raise RuntimeError(
+        'DJANGO_SECRET_KEY doit etre defini a une valeur secrete propre a '
+        "l'environnement lorsque DJANGO_DEBUG=false. Generez-en une par "
+        'exemple avec : python -c "from django.core.management.utils import '
+        'get_random_secret_key; print(get_random_secret_key())"'
+    )
+
+# Securite HTTPS/cookies : n'a de sens qu'en production (DEBUG=false),
+# lorsque l'application tourne derriere un reverse proxy TLS (nginx,
+# load balancer) qui transmet le protocole d'origine via l'en-tete
+# X-Forwarded-Proto. Laisser desactive en developpement, ou le trafic
+# local est en clair par defaut.
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = (
+        os.environ.get('DJANGO_SECURE_SSL_REDIRECT', 'true').lower() == 'true'
+    )
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 60 * 60 * 24 * 30  # 30 jours
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -30,6 +58,7 @@ INSTALLED_APPS = [
     'rotate',
     'protect',
     'extract',
+    'metadata',
 ]  # noqa: E501
 
 MIDDLEWARE = [
@@ -62,10 +91,15 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'backend.wsgi.application'
 
+# Emplacement du fichier SQLite configurable (DJANGO_DB_PATH) : en
+# production, ce fichier doit vivre sur un volume persistant distinct du
+# code de l'application (contrairement au bind-mount de developpement
+# ou BASE_DIR suffit), pour survivre a un remplacement d'image sans
+# perdre les metadonnees d'operation.
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': os.environ.get('DJANGO_DB_PATH', str(BASE_DIR / 'db.sqlite3')),
     }
 }
 
@@ -118,6 +152,19 @@ CORS_ALLOW_HEADERS = [
     'x-csrftoken',
     'x-requested-with',
 ]
+
+# Cache : backend Redis partage entre tous les processus/workers Gunicorn.
+# Le cache en memoire locale par defaut de Django (LocMemCache) est propre a
+# chaque processus : avec plusieurs workers Gunicorn, chacun aurait son
+# propre compteur de throttling DRF, multipliant de fait la limite reelle
+# par le nombre de workers. Redis (deja present dans la stack pour Celery)
+# elimine ce probleme en centralisant le compteur.
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': os.environ.get('REDIS_URL', 'redis://localhost:6379/0'),
+    }
+}
 
 # Celery
 CELERY_BROKER_URL = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')

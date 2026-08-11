@@ -24,6 +24,7 @@ class CompressionConfig(models.Model):
     )
     original_size_bytes = models.BigIntegerField(default=0)
     compressed_size_bytes = models.BigIntegerField(null=True, blank=True)
+    used_jbig2_reencoding = models.BooleanField(default=False)
 
     def __str__(self):
         return f'CompressionConfig [{self.compression_level}] (op={self.operation_id})'
