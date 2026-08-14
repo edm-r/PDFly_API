@@ -51,6 +51,36 @@ class Operation(models.Model):
     expires_at = models.DateTimeField(default=default_expires_at)
     downloaded_at = models.DateTimeField(null=True, blank=True)
     error_message = models.TextField(null=True, blank=True)
+    # Nulle pour une operation anonyme, renseignee pour un utilisateur
+    # connecte (spec section 3.1) : n'alterant le comportement d'aucun
+    # module existant, le mode anonyme reste l'offre d'entree de gamme
+    # sans regression (Phase 11 de la spec). on_delete=SET_NULL plutot
+    # que CASCADE : la suppression d'un compte ne doit jamais entrainer
+    # la suppression en cascade de son historique d'operations, deja
+    # de toute facon ephemere par purge (section 8).
+    #
+    # db_constraint=False : la table "user" est possedee et geree par
+    # Better Auth (cote Next.js, frontend/src/lib/auth.ts), un systeme
+    # entierement distinct dont Django ne controle ni le cycle de vie ni
+    # les migrations. Une contrainte de cle etrangere Postgres reelle
+    # imposerait a la base de test de pytest-django (qui n'execute que
+    # les migrations Django) de connaitre cette table externe, et en
+    # production creerait une dependance d'ordonnancement fragile entre
+    # les migrations des deux systemes a chaque deploiement. Limite
+    # connue et acceptee : la suppression d'un compte utilisateur se
+    # fait via Better Auth, jamais via l'ORM Django, donc on_delete=
+    # SET_NULL (mecanisme Python cote Django) ne se declenche pas dans
+    # ce cas ; a traiter, si besoin, via un hook Better Auth
+    # (databaseHooks.user.delete) qui detacherait les operations
+    # concernees avant la suppression effective.
+    user = models.ForeignKey(
+        'accounts.BetterAuthUser',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        db_constraint=False,
+        related_name='operations',
+    )
 
     class Meta:
         ordering = ['-created_at']

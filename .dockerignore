@@ -1,0 +1,18 @@
+# Django ne lit aucun fichier .env local (les secrets viennent uniquement
+# des variables d'environnement passees par docker-compose), mais on
+# exclut ces motifs par principe de precaution/hygiene, au cas ou un
+# fichier de ce type apparaitrait un jour dans cet arbre.
+.env
+.env.*
+!.env.example
+
+venv
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.git
+db.sqlite3
+media
+*.log
+.DS_Store

@@ -1,6 +1,44 @@
+import glob
 import io
+import os
 import pytest
 from django.core.cache import cache
+
+
+@pytest.fixture(scope='session')
+def django_db_setup(django_db_setup, django_db_blocker):
+    """
+    Les tables Better Auth ("user", "session", "account", "verification")
+    n'apparaissent jamais dans les migrations Django (accounts/models.py,
+    managed = False : elles appartiennent a un systeme distinct, gere
+    cote Next.js par frontend/src/lib/auth.ts) - la base de test
+    ephemere que pytest-django cree via `migrate` ne les contient donc
+    pas par defaut. Sans cette etape, tout test creant une
+    BetterAuthUser/BetterAuthSession (accounts/tests/) echouerait avec
+    "relation user does not exist". Execute directement le SQL genere
+    par `npx @better-auth/cli generate` (frontend/better-auth_migrations/),
+    en miroir exact de ce qu'une vraie base recoit via
+    `npx @better-auth/cli migrate`, plutot que de redefinir ce schema une
+    seconde fois a la main ici (risque de divergence).
+
+    Ne bloque pas Operation.user (core/models.py) : ce champ est
+    volontairement db_constraint=False (voir son commentaire), donc les
+    migrations Django elles-memes n'ont jamais depende de l'existence de
+    ces tables - seuls les nouveaux tests d'authentification/permissions
+    (accounts/tests/) en ont besoin.
+    """
+    migrations_dir = os.path.join(
+        os.path.dirname(__file__), '..', 'frontend', 'better-auth_migrations'
+    )
+    sql_files = sorted(glob.glob(os.path.join(migrations_dir, '*.sql')))
+    if sql_files:
+        from django.db import connection
+
+        with django_db_blocker.unblock():
+            with connection.cursor() as cursor:
+                for path in sql_files:
+                    with open(path) as f:
+                        cursor.execute(f.read())
 
 
 @pytest.fixture(autouse=True)

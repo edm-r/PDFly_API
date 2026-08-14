@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'django_celery_beat',
     'django_celery_results',
+    'accounts',
     'core',
     'merge',
     'watermark',
@@ -91,23 +92,50 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'backend.wsgi.application'
 
-# Emplacement du fichier SQLite configurable (DJANGO_DB_PATH) : en
-# production, ce fichier doit vivre sur un volume persistant distinct du
-# code de l'application (contrairement au bind-mount de developpement
-# ou BASE_DIR suffit), pour survivre a un remplacement d'image sans
-# perdre les metadonnees d'operation.
+# PostgreSQL, partagee avec les tables gerees par l'adaptateur Better Auth
+# (utilisateur, session, compte lie, jeton de verification - cf. Phase 11
+# de la spec, section 3.1/3.2). Remplace SQLite : la presence de comptes
+# utilisateurs et de sessions rend PostgreSQL necessaire desormais, plutot
+# qu'en montee en charge ulterieure comme envisage dans une version
+# anterieure de la spec. Django et Better Auth (cote Next.js) pointent
+# sur la meme base ; la validation de session cote Django (section 3.2)
+# lit directement les tables Better Auth via des modeles non-geres
+# (voir accounts/models_betterauth.py), plutot que par introspection
+# HTTP - les deux partagent deja la connexion, l'aller-retour reseau
+# supplementaire n'apporterait rien.
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': os.environ.get('DJANGO_DB_PATH', str(BASE_DIR / 'db.sqlite3')),
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('POSTGRES_DB', 'pdfly'),
+        'USER': os.environ.get('POSTGRES_USER', 'pdfly'),
+        'PASSWORD': os.environ.get('POSTGRES_PASSWORD', 'pdfly'),
+        'HOST': os.environ.get('POSTGRES_HOST', 'localhost'),
+        'PORT': os.environ.get('POSTGRES_PORT', '5433'),
     }
 }
 
 AUTH_PASSWORD_VALIDATORS = [
-    {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
+    {
+        'NAME': (
+            'django.contrib.auth.password_validation.'
+            'UserAttributeSimilarityValidator'
+        )
+    },
+    {
+        'NAME': (
+            'django.contrib.auth.password_validation.MinimumLengthValidator'
+        )
+    },
+    {
+        'NAME': (
+            'django.contrib.auth.password_validation.CommonPasswordValidator'
+        )
+    },
+    {
+        'NAME': (
+            'django.contrib.auth.password_validation.NumericPasswordValidator'
+        )
+    },
 ]
 
 LANGUAGE_CODE = 'fr-fr'
@@ -118,13 +146,49 @@ USE_TZ = True
 STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Secret partage avec l'application Next.js (frontend/.env,
+# BETTER_AUTH_SECRET) : necessaire pour verifier la signature HMAC du
+# cookie de session Better Auth cote Django (accounts/authentication.py,
+# section 3.2 de la spec). Doit etre exactement la meme valeur des deux
+# cotes ; contrairement a DJANGO_SECRET_KEY, aucun garde-fou de demarrage
+# ne bloque son absence ici, car un Django sans cette valeur degrade
+# simplement vers le mode anonyme (aucune session ne pourra jamais etre
+# validee) plutot que de presenter un risque de securite.
+BETTER_AUTH_SECRET = os.environ.get('BETTER_AUTH_SECRET')
+
+# URL publique de l'application Next.js/Better Auth (ex. https://pdfly.app) :
+# sert uniquement a determiner si le cookie de session porte le prefixe
+# "__Secure-" (accounts/authentication.py), exactement comme Better Auth
+# le decide lui-meme cote Next.js (frontend/node_modules/better-auth/dist/
+# cookies/index.mjs - base sur le protocole de BETTER_AUTH_URL, jamais sur
+# DJANGO_DEBUG). Deriver ce choix de DJANGO_DEBUG seul serait fragile : les
+# deux ne coincident que par convention (DEBUG=false en production, ou le
+# trafic est suppose HTTPS), pas par construction - un environnement avec
+# DJANGO_DEBUG=false mais BETTER_AUTH_URL en http:// (constate en test reel,
+# smoke-test MEP du 2026-08-14, sans TLS local) desynchronise les deux
+# cotes : Better Auth emet un cookie sans prefixe, Django cherchait un
+# cookie prefixe, la session semblait alors invalide et tous les endpoints
+# /api/admin/* repondaient 403 malgre un role correct.
+BETTER_AUTH_URL = os.environ.get('BETTER_AUTH_URL', '')
+
 # DRF
 REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'accounts.authentication.BetterAuthSessionAuthentication',
+    ],
     'DEFAULT_THROTTLE_CLASSES': [
         'rest_framework.throttling.AnonRateThrottle',
+        # AnonRateThrottle ne limite jamais les requetes authentifiees
+        # (il se neutralise lui-meme si request.user est authentifie) :
+        # sans UserRateThrottle, les endpoints /api/admin/* (Phase 11ter,
+        # tous authentifies) n'auraient eu absolument aucune limitation
+        # de debit, une session compromise ou un client en boucle
+        # pouvant les solliciter sans aucune contrainte.
+        'rest_framework.throttling.UserRateThrottle',
     ],
     'DEFAULT_THROTTLE_RATES': {
         'anon': '1000/day',
+        'user': '300/hour',
         'upload': '50/hour',
     },
     'DEFAULT_RENDERER_CLASSES': [
@@ -202,3 +266,16 @@ PDFLY_SESSION_EXPIRY_MINUTES = int(
     os.environ.get('PDFLY_SESSION_EXPIRY_MINUTES', '30')
 )
 PDFLY_MAX_PAGES = int(os.environ.get('PDFLY_MAX_PAGES', '500'))
+
+# PostHog (analytics produit, spec 2.13) : client cote serveur
+# (core/posthog_client.py), utilise notamment par les hooks Celery
+# centralises (core/signals.py) pour operation_started/
+# operation_completed. Absence de cle -> client desactive (no-op),
+# jamais d'erreur de traitement a cause d'analytics manquants.
+POSTHOG_PROJECT_API_KEY = os.environ.get('POSTHOG_PROJECT_API_KEY')
+POSTHOG_HOST = os.environ.get('POSTHOG_HOST', 'https://eu.i.posthog.com')
+# Cle personnelle (prefixe phx_, portee lecture "Insight" suffisante) :
+# distincte de POSTHOG_PROJECT_API_KEY (ecriture), utilisee uniquement
+# par les endpoints /api/admin/analytics/* (section 7.10,
+# accounts/posthog_query.py) pour interroger l'API de requete PostHog.
+POSTHOG_PERSONAL_API_KEY = os.environ.get('POSTHOG_PERSONAL_API_KEY')
