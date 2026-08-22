@@ -319,11 +319,23 @@ def test_output_view_missing_on_disk(client):
     assert response.status_code == 404
 
 
-def test_output_download_success_does_not_purge(client):
+def test_output_download_requires_authentication(client):
     operation, outputs = _make_success_operation_with_outputs(client)
+    response = client.get(
+        f'/api/split/operations/{operation.id}/outputs/{outputs[0].id}/download'
+    )
+    assert response.status_code == 401
+    assert response.json()['code'] == 'auth_required'
+
+
+def test_output_download_success_does_not_purge(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    operation, outputs = _make_success_operation_with_outputs(auth_client)
 
     output_id = outputs[0].id
-    response = client.get(
+    response = auth_client.get(
         f'/api/split/operations/{operation.id}/outputs/{output_id}/download'
     )
 
@@ -342,12 +354,15 @@ def test_output_download_not_found(client):
     assert response.status_code == 404
 
 
-def test_output_download_missing_on_disk(client):
-    operation, outputs = _make_success_operation_with_outputs(client)
+def test_output_download_missing_on_disk(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    operation, outputs = _make_success_operation_with_outputs(auth_client)
     os.remove(outputs[0].storage_path)
 
     output_id = outputs[0].id
-    response = client.get(
+    response = auth_client.get(
         f'/api/split/operations/{operation.id}/outputs/{output_id}/download'
     )
     assert response.status_code == 404
@@ -355,15 +370,25 @@ def test_output_download_missing_on_disk(client):
 
 # --- Grouped ZIP download ---
 
-def test_download_zip_success_and_purges(client):
-    operation, outputs = _make_success_operation_with_outputs(client)
+def test_download_requires_authentication(client):
+    op_id = create_operation(client).json()['id']
+    response = client.get(f'/api/split/operations/{op_id}/download')
+    assert response.status_code == 401
+    assert response.json()['code'] == 'auth_required'
+
+
+def test_download_zip_success_and_purges(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    operation, outputs = _make_success_operation_with_outputs(auth_client)
     work_dir = operation.get_work_dir()
     zip_path = os.path.join(work_dir, 'result.zip')
     with zipfile.ZipFile(zip_path, 'w') as zf:
         for out in outputs:
             zf.write(out.storage_path, arcname=out.filename)
 
-    response = client.get(f'/api/split/operations/{operation.id}/download')
+    response = auth_client.get(f'/api/split/operations/{operation.id}/download')
 
     assert response.status_code == 200
     assert response['Content-Type'] == 'application/zip'
@@ -378,15 +403,21 @@ def test_download_zip_operation_not_found(client):
     assert response.status_code == 404
 
 
-def test_download_zip_not_ready(client):
-    op_id = create_operation(client).json()['id']
-    response = client.get(f'/api/split/operations/{op_id}/download')
+def test_download_zip_not_ready(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    op_id = create_operation(auth_client).json()['id']
+    response = auth_client.get(f'/api/split/operations/{op_id}/download')
     assert response.status_code == 400
 
 
-def test_download_zip_missing_returns_404(client):
-    op_id = create_operation(client).json()['id']
+def test_download_zip_missing_returns_404(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    op_id = create_operation(auth_client).json()['id']
     Operation.objects.filter(id=op_id).update(status=Operation.STATUS_SUCCESS)
 
-    response = client.get(f'/api/split/operations/{op_id}/download')
+    response = auth_client.get(f'/api/split/operations/{op_id}/download')
     assert response.status_code == 404

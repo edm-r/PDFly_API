@@ -11,6 +11,7 @@ from core.utils import (
     validate_upload_batch,
     persist_input_files,
     purge_operation_files,
+    check_download_authorized,
 )
 from .models import CompressionConfig
 from .serializers import CompressOperationSerializer
@@ -34,7 +35,10 @@ class CompressOperationCreateView(APIView):
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-        operation = Operation.objects.create(type=Operation.TYPE_COMPRESS)
+        owner = request.user if request.user.is_authenticated else None
+        operation = Operation.objects.create(
+            type=Operation.TYPE_COMPRESS, user=owner
+        )
 
         try:
             persist_input_files(operation, files)
@@ -179,6 +183,10 @@ class CompressOperationDownloadView(APIView):
                 {'error': 'Operation introuvable.'},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        auth_error = check_download_authorized(request, operation)
+        if auth_error:
+            return auth_error
 
         if operation.status != Operation.STATUS_SUCCESS:
             return Response(

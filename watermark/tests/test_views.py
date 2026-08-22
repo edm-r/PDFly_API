@@ -466,8 +466,18 @@ def test_view_file_missing_on_disk(client):
 
 # --- Download ---
 
-def test_download_success_and_purges(client):
+def test_download_requires_authentication(client):
     op_id = create_operation(client).json()['id']
+    response = client.get(f'/api/watermark/operations/{op_id}/download')
+    assert response.status_code == 401
+    assert response.json()['code'] == 'auth_required'
+
+
+def test_download_success_and_purges(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    op_id = create_operation(auth_client).json()['id']
     operation = Operation.objects.get(id=op_id)
     operation.status = Operation.STATUS_SUCCESS
     operation.save()
@@ -477,7 +487,7 @@ def test_download_success_and_purges(client):
     with open(os.path.join(work_dir, 'result.pdf'), 'wb') as f:
         f.write(make_pdf_bytes())
 
-    response = client.get(f'/api/watermark/operations/{op_id}/download')
+    response = auth_client.get(f'/api/watermark/operations/{op_id}/download')
 
     assert response.status_code == 200
     assert response['Content-Type'] == 'application/pdf'
@@ -487,9 +497,12 @@ def test_download_success_and_purges(client):
     assert not os.path.exists(work_dir)
 
 
-def test_download_not_ready(client):
-    op_id = create_operation(client).json()['id']
-    response = client.get(f'/api/watermark/operations/{op_id}/download')
+def test_download_not_ready(client, better_auth_secret):
+    from conftest import make_authenticated_client
+
+    auth_client, user = make_authenticated_client()
+    op_id = create_operation(auth_client).json()['id']
+    response = auth_client.get(f'/api/watermark/operations/{op_id}/download')
     assert response.status_code == 400
 
 

@@ -279,3 +279,21 @@ POSTHOG_HOST = os.environ.get('POSTHOG_HOST', 'https://eu.i.posthog.com')
 # par les endpoints /api/admin/analytics/* (section 7.10,
 # accounts/posthog_query.py) pour interroger l'API de requete PostHog.
 POSTHOG_PERSONAL_API_KEY = os.environ.get('POSTHOG_PERSONAL_API_KEY')
+
+# Resend (core/email_client.py) : envoi du lien de telechargement par
+# email lorsqu'une operation anonyme est rattachee a un compte apres
+# connexion (core/views.py, OperationClaimView). Meme fournisseur que
+# cote Next.js (frontend/src/lib/auth.ts, verification/reinitialisation
+# de mot de passe), mais cle et expediteur configures independamment ici
+# car Django ne dispose pas du SDK JS - un simple appel HTTP reproduit
+# le meme comportement (core/email_client.py). Absence de cle -> aucun
+# envoi, sans erreur (meme logique que POSTHOG_PROJECT_API_KEY).
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY')
+EMAIL_FROM = os.environ.get('EMAIL_FROM', 'PDFly <no-reply@pdfly.app>')
+
+# Origine publique du frontend Next.js, utilisee uniquement pour
+# construire le lien de telechargement inclus dans l'email ci-dessus
+# (ex. https://pdfly.app/merge?operation=<uuid>) - jamais pour du
+# routage ou de la validation, ALLOWED_HOSTS/CORS_ALLOWED_ORIGINS s'en
+# chargent deja independamment.
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000')

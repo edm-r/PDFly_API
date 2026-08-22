@@ -11,6 +11,7 @@ from core.utils import (
     validate_upload_batch,
     persist_input_files,
     purge_operation_files,
+    check_download_authorized,
 )
 from .models import ExtractConfig
 from .serializers import ExtractOperationSerializer
@@ -40,7 +41,10 @@ class ExtractOperationCreateView(APIView):
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
             )
 
-        operation = Operation.objects.create(type=Operation.TYPE_EXTRACT)
+        owner = request.user if request.user.is_authenticated else None
+        operation = Operation.objects.create(
+            type=Operation.TYPE_EXTRACT, user=owner
+        )
 
         try:
             persist_input_files(operation, files)
@@ -272,6 +276,10 @@ class ExtractOutputDownloadView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        auth_error = check_download_authorized(request, operation)
+        if auth_error:
+            return auth_error
+
         if not os.path.exists(output.storage_path):
             return Response(
                 {'error': 'Fichier introuvable sur le disque.'},
@@ -300,6 +308,10 @@ class ExtractOperationDownloadView(APIView):
                 {'error': 'Operation introuvable.'},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        auth_error = check_download_authorized(request, operation)
+        if auth_error:
+            return auth_error
 
         if operation.status != Operation.STATUS_SUCCESS:
             return Response(

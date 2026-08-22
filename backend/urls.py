@@ -2,6 +2,7 @@ from django.conf import settings
 from django.urls import path, include
 
 urlpatterns = [
+    path('api/core/', include('core.urls')),
     path('api/merge/', include('merge.urls')),
     path('api/watermark/', include('watermark.urls')),
     path('api/compress/', include('compress.urls')),

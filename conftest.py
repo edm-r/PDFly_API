@@ -1,8 +1,82 @@
+import base64
 import glob
+import hashlib
+import hmac
 import io
 import os
+import urllib.parse
+import uuid
 import pytest
 from django.core.cache import cache
+
+# Secret partage par les tests qui simulent un utilisateur Better Auth
+# reellement connecte (voir make_authenticated_client ci-dessous) -
+# distinct de tout secret reel, jamais utilise hors des tests.
+BETTER_AUTH_TEST_SECRET = 'test-secret-for-authenticated-client-fixture'
+
+
+def sign_session_token(token, secret=BETTER_AUTH_TEST_SECRET):
+    """Reproduit la signature Better Auth (accounts/authentication.py,
+    _verify_and_extract_token) pour fabriquer un cookie de session valide
+    en test, sans dependre d'un vrai serveur Next.js."""
+    signature = base64.b64encode(
+        hmac.new(
+            secret.encode('utf-8'), token.encode('utf-8'), hashlib.sha256
+        ).digest()
+    ).decode('ascii')
+    return urllib.parse.quote(f'{token}.{signature}')
+
+
+def make_authenticated_client(role='user', email=None):
+    """
+    Cree un client de test authentifie comme un vrai utilisateur Better
+    Auth (ligne BetterAuthUser + BetterAuthSession + cookie de session
+    signe), reutilisable par tous les modules pour tester un
+    comportement qui distingue anonyme/connecte (ex.
+    core.utils.check_download_authorized, appele par les 8 vues de
+    telechargement). Necessite que le test appelant declare le fixture
+    `better_auth_secret` ci-dessous (positionne settings.BETTER_AUTH_SECRET
+    sur la meme valeur que sign_session_token).
+    """
+    from datetime import timedelta
+    from django.test import Client
+    from django.utils import timezone
+
+    from accounts.authentication import _cookie_name
+    from accounts.models import BetterAuthSession, BetterAuthUser
+
+    now = timezone.now()
+    user = BetterAuthUser.objects.create(
+        id=str(uuid.uuid4()),
+        name='Test User',
+        email=email or f'{uuid.uuid4()}@example.com',
+        email_verified=True,
+        created_at=now,
+        updated_at=now,
+        role=role,
+    )
+    token = str(uuid.uuid4())
+    BetterAuthSession.objects.create(
+        id=str(uuid.uuid4()),
+        token=token,
+        expires_at=now + timedelta(days=1),
+        created_at=now,
+        updated_at=now,
+        user=user,
+    )
+    client = Client()
+    client.cookies[_cookie_name()] = sign_session_token(token)
+    return client, user
+
+
+@pytest.fixture
+def better_auth_secret(settings):
+    """A declarer explicitement (pas autouse) par les tests utilisant
+    make_authenticated_client : positionner BETTER_AUTH_SECRET/DEBUG
+    globalement pour toute la suite serait une portee plus large que
+    necessaire."""
+    settings.BETTER_AUTH_SECRET = BETTER_AUTH_TEST_SECRET
+    settings.DEBUG = True
 
 
 @pytest.fixture(scope='session')

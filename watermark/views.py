@@ -14,6 +14,7 @@ from core.utils import (
     generate_thumbnail,
     get_pdf_page_count,
     check_pdf_encrypted,
+    check_download_authorized,
 )
 from .models import WatermarkConfig
 from .serializers import (
@@ -68,7 +69,10 @@ class WatermarkOperationCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        operation = Operation.objects.create(type=Operation.TYPE_WATERMARK)
+        owner = request.user if request.user.is_authenticated else None
+        operation = Operation.objects.create(
+            type=Operation.TYPE_WATERMARK, user=owner
+        )
         work_dir = ensure_operation_dir(operation.id)
         inputs_dir = os.path.join(work_dir, 'inputs')
         thumbs_dir = os.path.join(work_dir, 'thumbnails')
@@ -476,6 +480,10 @@ class WatermarkOperationDownloadView(APIView):
                 {'error': 'Operation introuvable.'},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+        auth_error = check_download_authorized(request, operation)
+        if auth_error:
+            return auth_error
 
         if operation.status != Operation.STATUS_SUCCESS:
             return Response(

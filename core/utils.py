@@ -1,6 +1,49 @@
 import os
 import shutil
 from django.conf import settings
+from rest_framework.response import Response
+from rest_framework import status
+
+
+def check_download_authorized(request, operation):
+    """
+    Verifie qu'un telechargement peut avoir lieu (spec : le traitement PDF
+    reste accessible anonymement, mais le telechargement du resultat
+    requiert desormais une session valide - le lien est alors envoye par
+    email plutot que telecharge directement, voir core.views.
+    OperationClaimView). Retourne une Response d'erreur si le
+    telechargement doit etre refuse, sinon None.
+
+    Un utilisateur anonyme (`request.user` reste `AnonymousUser`, jamais
+    `None`, cf. BetterAuthSessionAuthentication) recoit toujours un 401 :
+    c'est ce signal precis que le frontend intercepte pour ouvrir la
+    pop-up de connexion plutot que d'afficher une erreur generique.
+    """
+    if not request.user or not request.user.is_authenticated:
+        return Response(
+            {
+                'error': 'Authentification requise pour telecharger.',
+                'code': 'auth_required',
+            },
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+    if operation.user_id and operation.user_id != request.user.pk:
+        return Response(
+            {'error': 'Cette operation appartient a un autre compte.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if operation.user_id is None:
+        # Filet de securite : l'utilisateur est deja connecte mais
+        # l'operation n'a jamais ete rattachee (ex. lien ouvert
+        # directement, sans passer par la pop-up de connexion et
+        # OperationClaimView) - rattachement silencieux, sans email
+        # (le flux normal via OperationClaimView s'en charge deja).
+        operation.user = request.user
+        operation.save(update_fields=['user'])
+
+    return None
 
 
 def validate_pdf_file(file):
