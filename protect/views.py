@@ -14,6 +14,11 @@ from core.utils import (
     check_pdf_encrypted,
     check_download_authorized,
 )
+from accounts.quota import (
+    get_max_file_size,
+    check_operation_quota,
+    increment_operation_quota,
+)
 from .models import ProtectConfig
 from .serializers import ProtectOperationSerializer
 from .tasks import encrypt_pdf, decrypt_pdf
@@ -54,7 +59,9 @@ class ProtectOperationCreateView(APIView):
             )
 
         try:
-            validate_upload_batch(files)
+            validate_upload_batch(
+                files, max_file_size=get_max_file_size(request)
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
@@ -185,6 +192,10 @@ class ProtectOperationStartView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        quota_error = check_operation_quota(request)
+        if quota_error:
+            return quota_error
+
         operation.status = Operation.STATUS_PENDING
         operation.error_message = None
         operation.save(update_fields=['status', 'error_message'])
@@ -195,6 +206,7 @@ class ProtectOperationStartView(APIView):
         else:
             decrypt_pdf.delay(str(operation.id), password)
 
+        increment_operation_quota(request)
         return Response({'status': 'processing'})
 
 

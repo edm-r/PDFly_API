@@ -46,8 +46,14 @@ def check_download_authorized(request, operation):
     return None
 
 
-def validate_pdf_file(file):
-    max_size = getattr(settings, 'PDFLY_MAX_FILE_SIZE', 50 * 1024 * 1024)
+def validate_pdf_file(file, max_size=None):
+    # max_size explicite (accounts.quota.get_max_file_size, palier
+    # Free/Pro de l'auteur de la requete) plutot que systematiquement le
+    # reglage global : ce dernier ne reste utilise en repli que la ou
+    # aucune requete authentifiable n'existe (taches internes, tests
+    # appelant cette fonction directement).
+    if max_size is None:
+        max_size = getattr(settings, 'PDFLY_MAX_FILE_SIZE', 50 * 1024 * 1024)
     if file.size > max_size:
         max_mb = max_size // (1024 * 1024)
         raise ValueError(
@@ -71,8 +77,12 @@ def validate_pdf_file(file):
         )
 
 
-def validate_upload_batch(files, existing_count=0, existing_size=0):
-    """Valide le lot d'uploads (nombre, taille cumulee, type MIME reel)."""
+def validate_upload_batch(
+    files, existing_count=0, existing_size=0, max_file_size=None
+):
+    """Valide le lot d'uploads (nombre, taille cumulee, type MIME reel).
+    `max_file_size` : voir validate_pdf_file - propage le palier
+    Free/Pro de l'auteur de la requete a chaque fichier du lot."""
     if not files:
         raise ValueError('Aucun fichier fourni.')
 
@@ -91,7 +101,7 @@ def validate_upload_batch(files, existing_count=0, existing_size=0):
         )
 
     for f in files:
-        validate_pdf_file(f)
+        validate_pdf_file(f, max_size=max_file_size)
 
 
 def persist_input_files(

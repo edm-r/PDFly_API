@@ -267,6 +267,22 @@ PDFLY_SESSION_EXPIRY_MINUTES = int(
 )
 PDFLY_MAX_PAGES = int(os.environ.get('PDFLY_MAX_PAGES', '500'))
 
+# Quotas Free/Pro (spec section 15.1, accounts/quota.py) : palier Free
+# par defaut (anonyme y compris - un compte anonyme n'a de toute facon
+# jamais plus de droits qu'un compte Free, cf. Phase 12 qui reserve deja
+# le telechargement aux comptes connectes). PDFLY_MAX_FILE_SIZE ci-dessus
+# reste la valeur plancher historique utilisee quand aucune requete
+# authentifiee n'est disponible (ex. taches Celery, tests directs).
+PDFLY_FREE_MONTHLY_OPERATIONS = int(
+    os.environ.get('PDFLY_FREE_MONTHLY_OPERATIONS', '10')
+)
+PDFLY_FREE_MAX_FILE_SIZE = int(
+    os.environ.get('PDFLY_FREE_MAX_FILE_SIZE', str(20 * 1024 * 1024))
+)
+PDFLY_PRO_MAX_FILE_SIZE = int(
+    os.environ.get('PDFLY_PRO_MAX_FILE_SIZE', str(50 * 1024 * 1024))
+)
+
 # PostHog (analytics produit, spec 2.13) : client cote serveur
 # (core/posthog_client.py), utilise notamment par les hooks Celery
 # centralises (core/signals.py) pour operation_started/

@@ -13,6 +13,11 @@ from core.utils import (
     purge_operation_files,
     check_download_authorized,
 )
+from accounts.quota import (
+    get_max_file_size,
+    check_operation_quota,
+    increment_operation_quota,
+)
 from .models import ExtractConfig
 from .serializers import ExtractOperationSerializer
 from .tasks import extract_text, extract_images, extract_searchable_pdf
@@ -35,7 +40,9 @@ class ExtractOperationCreateView(APIView):
         files = request.FILES.getlist('files')
 
         try:
-            validate_upload_batch(files)
+            validate_upload_batch(
+                files, max_file_size=get_max_file_size(request)
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
@@ -154,6 +161,10 @@ class ExtractOperationStartView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        quota_error = check_operation_quota(request)
+        if quota_error:
+            return quota_error
+
         operation.status = Operation.STATUS_PENDING
         operation.error_message = None
         operation.save(update_fields=['status', 'error_message'])
@@ -165,6 +176,7 @@ class ExtractOperationStartView(APIView):
         else:
             extract_text.delay(str(operation.id))
 
+        increment_operation_quota(request)
         return Response({'status': 'processing'})
 
 

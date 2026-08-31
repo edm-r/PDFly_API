@@ -13,6 +13,11 @@ from core.utils import (
     purge_operation_files,
     check_download_authorized,
 )
+from accounts.quota import (
+    get_max_file_size,
+    check_operation_quota,
+    increment_operation_quota,
+)
 from .models import MergeConfig
 from .serializers import MergeOperationSerializer
 from .tasks import merge_pdfs
@@ -29,7 +34,9 @@ class MergeOperationCreateView(APIView):
         files = request.FILES.getlist('files')
 
         try:
-            validate_upload_batch(files)
+            validate_upload_batch(
+                files, max_file_size=get_max_file_size(request)
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
@@ -82,7 +89,10 @@ class MergeOperationAddFilesView(APIView):
 
         files = request.FILES.getlist('files')
         try:
-            validate_upload_batch(files, len(existing), existing_size)
+            validate_upload_batch(
+                files, len(existing), existing_size,
+                max_file_size=get_max_file_size(request),
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
@@ -256,11 +266,16 @@ class MergeOperationStartView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        quota_error = check_operation_quota(request)
+        if quota_error:
+            return quota_error
+
         operation.status = Operation.STATUS_PENDING
         operation.error_message = None
         operation.save(update_fields=['status', 'error_message'])
 
         merge_pdfs.delay(str(operation.id))
+        increment_operation_quota(request)
         return Response({'status': 'processing'})
 
 

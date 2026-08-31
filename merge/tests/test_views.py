@@ -432,3 +432,98 @@ def test_thumbnail_resource_missing_returns_404(client):
     # La vignette n'est generee que si poppler est disponible ; son
     # absence eventuelle ne doit jamais faire planter la requete.
     assert response.status_code in (200, 404)
+
+
+# --- Quotas Free/Pro (spec 15.1) ---
+# Module de reference pour l'application croisee (taille de fichier a la
+# creation, quota mensuel au demarrage) : la meme logique (accounts.quota)
+# est cablee identiquement sur les 8 modules, verifiee ici une fois en
+# profondeur plutot que dupliquee partout.
+
+def test_create_rejects_file_over_free_limit(client, settings):
+    settings.PDFLY_FREE_MAX_FILE_SIZE = 10
+    response = create_operation(client, count=1)
+
+    assert response.status_code == 400
+    assert 'Mo' in response.json()['error']
+    assert Operation.objects.count() == 0
+
+
+def test_create_accepts_file_within_free_limit(client, settings):
+    settings.PDFLY_FREE_MAX_FILE_SIZE = 50 * 1024 * 1024
+    response = create_operation(client, count=2)
+
+    assert response.status_code == 201
+
+
+def test_create_pro_account_uses_pro_file_size_limit(
+    client, settings, better_auth_secret
+):
+    from conftest import make_authenticated_client
+    from accounts.models import Subscription
+
+    settings.PDFLY_FREE_MAX_FILE_SIZE = 10
+    settings.PDFLY_PRO_MAX_FILE_SIZE = 50 * 1024 * 1024
+    auth_client, user = make_authenticated_client()
+    Subscription.objects.create(user=user, plan=Subscription.PLAN_PRO)
+
+    response = create_operation(auth_client, count=2)
+
+    assert response.status_code == 201
+
+
+@patch('merge.views.merge_pdfs.delay')
+def test_start_blocked_when_monthly_quota_exceeded(mock_delay, client, settings):
+    settings.PDFLY_FREE_MONTHLY_OPERATIONS = 1
+
+    op_id = create_operation(client, count=2).json()['id']
+    first = client.post(f'/api/merge/operations/{op_id}/start')
+    assert first.status_code == 200
+
+    op_id_2 = create_operation(client, count=2).json()['id']
+    second = client.post(f'/api/merge/operations/{op_id_2}/start')
+
+    assert second.status_code == 429
+    assert second.json()['code'] == 'quota_exceeded'
+    # La tache Celery n'a ete declenchee qu'une seule fois (premiere
+    # operation) : le quota est verifie avant tout declenchement.
+    mock_delay.assert_called_once()
+
+
+@patch('merge.views.merge_pdfs.delay')
+def test_start_unlimited_for_pro_account(
+    mock_delay, client, settings, better_auth_secret
+):
+    from conftest import make_authenticated_client
+    from accounts.models import Subscription
+
+    settings.PDFLY_FREE_MONTHLY_OPERATIONS = 1
+    auth_client, user = make_authenticated_client()
+    Subscription.objects.create(user=user, plan=Subscription.PLAN_PRO)
+
+    for _ in range(3):
+        op_id = create_operation(auth_client, count=2).json()['id']
+        response = auth_client.post(f'/api/merge/operations/{op_id}/start')
+        assert response.status_code == 200
+
+    assert mock_delay.call_count == 3
+
+
+@patch('merge.views.merge_pdfs.delay')
+def test_start_does_not_consume_quota_on_validation_failure(
+    mock_delay, client, settings
+):
+    """Une operation qui echoue avant le declenchement Celery (ex. moins
+    de 2 fichiers) ne doit jamais consommer de quota - sinon un
+    utilisateur Free serait penalise par ses propres erreurs de saisie."""
+    settings.PDFLY_FREE_MONTHLY_OPERATIONS = 1
+
+    op_id = create_operation(client, count=1).json()['id']
+    failed = client.post(f'/api/merge/operations/{op_id}/start')
+    assert failed.status_code == 400
+    mock_delay.assert_not_called()
+
+    op_id_2 = create_operation(client, count=2).json()['id']
+    success = client.post(f'/api/merge/operations/{op_id_2}/start')
+    assert success.status_code == 200
+    mock_delay.assert_called_once()

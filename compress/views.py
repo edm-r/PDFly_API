@@ -13,9 +13,24 @@ from core.utils import (
     purge_operation_files,
     check_download_authorized,
 )
+from accounts.quota import (
+    get_max_file_size,
+    check_operation_quota,
+    increment_operation_quota,
+)
+from accounts.quota import get_plan
+from accounts.models import Subscription
 from .models import CompressionConfig
 from .serializers import CompressOperationSerializer
 from .tasks import compress_pdfs
+
+# Niveaux reserves au palier Pro (spec 15.1 : "acces aux reglages
+# avances tels que le niveau de compression maximal reserve au palier
+# Pro") : 'low'/'balanced' restent ouverts a tous, seuls les deux
+# niveaux les plus agressifs sont restreints.
+PRO_ONLY_COMPRESSION_LEVELS = {
+    CompressionConfig.LEVEL_MAXIMUM, CompressionConfig.LEVEL_LOSSLESS,
+}
 
 
 class UploadThrottle(AnonRateThrottle):
@@ -29,7 +44,9 @@ class CompressOperationCreateView(APIView):
         files = request.FILES.getlist('files')
 
         try:
-            validate_upload_batch(files)
+            validate_upload_batch(
+                files, max_file_size=get_max_file_size(request)
+            )
         except ValueError as exc:
             return Response(
                 {'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST
@@ -93,6 +110,21 @@ class CompressOperationConfigView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if (
+            level in PRO_ONLY_COMPRESSION_LEVELS
+            and get_plan(request.user) != Subscription.PLAN_PRO
+        ):
+            return Response(
+                {
+                    'error': (
+                        'Ce niveau de compression est reserve au palier '
+                        'Pro. Passez au palier Pro pour y acceder.'
+                    ),
+                    'code': 'pro_required',
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         config, _ = CompressionConfig.objects.get_or_create(
             operation=operation
         )
@@ -127,11 +159,16 @@ class CompressOperationStartView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        quota_error = check_operation_quota(request)
+        if quota_error:
+            return quota_error
+
         operation.status = Operation.STATUS_PENDING
         operation.error_message = None
         operation.save(update_fields=['status', 'error_message'])
 
         compress_pdfs.delay(str(operation.id))
+        increment_operation_quota(request)
         return Response({'status': 'processing'})
 
 

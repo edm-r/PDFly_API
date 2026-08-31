@@ -126,7 +126,7 @@ def test_config_default_is_balanced(client):
     assert response.json()['compression_config']['compression_level'] == 'balanced'
 
 
-@pytest.mark.parametrize('level', ['low', 'balanced', 'maximum', 'lossless'])
+@pytest.mark.parametrize('level', ['low', 'balanced'])
 def test_config_accepts_valid_levels(client, level):
     op_id = create_operation(client).json()['id']
     response = client.post(
@@ -148,6 +148,64 @@ def test_config_invalid_level_rejected(client):
     )
 
     assert response.status_code == 400
+
+
+# --- Config : niveaux reserves au palier Pro (spec 15.1) ---
+
+@pytest.mark.parametrize('level', ['maximum', 'lossless'])
+def test_config_pro_only_level_rejected_for_anonymous(client, level):
+    op_id = create_operation(client).json()['id']
+    response = client.post(
+        f'/api/compress/operations/{op_id}/config',
+        {'compression_level': level},
+        content_type='application/json',
+    )
+
+    assert response.status_code == 403
+    assert response.json()['code'] == 'pro_required'
+    assert (
+        CompressionConfig.objects.get(operation_id=op_id).compression_level
+        == 'balanced'
+    )
+
+
+@pytest.mark.parametrize('level', ['maximum', 'lossless'])
+def test_config_pro_only_level_rejected_for_free_account(
+    client, level, better_auth_secret
+):
+    from conftest import make_authenticated_client
+
+    auth_client, _ = make_authenticated_client()
+    op_id = create_operation(auth_client).json()['id']
+    response = auth_client.post(
+        f'/api/compress/operations/{op_id}/config',
+        {'compression_level': level},
+        content_type='application/json',
+    )
+
+    assert response.status_code == 403
+    assert response.json()['code'] == 'pro_required'
+
+
+@pytest.mark.parametrize('level', ['low', 'balanced', 'maximum', 'lossless'])
+def test_config_all_levels_accepted_for_pro_account(
+    client, level, better_auth_secret
+):
+    from conftest import make_authenticated_client
+    from accounts.models import Subscription
+
+    auth_client, user = make_authenticated_client()
+    Subscription.objects.create(user=user, plan=Subscription.PLAN_PRO)
+
+    op_id = create_operation(auth_client).json()['id']
+    response = auth_client.post(
+        f'/api/compress/operations/{op_id}/config',
+        {'compression_level': level},
+        content_type='application/json',
+    )
+
+    assert response.status_code == 200
+    assert response.json()['compression_config']['compression_level'] == level
 
 
 def test_config_operation_not_found(client):

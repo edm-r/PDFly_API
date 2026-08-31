@@ -16,6 +16,11 @@ from core.utils import (
     check_pdf_encrypted,
     check_download_authorized,
 )
+from accounts.quota import (
+    get_max_file_size,
+    check_operation_quota,
+    increment_operation_quota,
+)
 from .models import WatermarkConfig
 from .serializers import (
     WatermarkOperationSerializer,
@@ -60,9 +65,10 @@ class WatermarkOperationCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        max_file_size = get_max_file_size(request)
         for f in files:
             try:
-                validate_pdf_file(f)
+                validate_pdf_file(f, max_size=max_file_size)
             except ValueError as exc:
                 return Response(
                     {'error': str(exc)},
@@ -427,11 +433,16 @@ class WatermarkOperationStartView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        quota_error = check_operation_quota(request)
+        if quota_error:
+            return quota_error
+
         operation.status = Operation.STATUS_PENDING
         operation.error_message = None
         operation.save(update_fields=['status', 'error_message'])
 
         apply_watermark.delay(str(operation.id))
+        increment_operation_quota(request)
         return Response({'status': 'processing'})
 
 

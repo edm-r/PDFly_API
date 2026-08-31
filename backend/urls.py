@@ -11,6 +11,7 @@ urlpatterns = [
     path('api/protect/', include('protect.urls')),
     path('api/extract/', include('extract.urls')),
     path('api/metadata/', include('metadata.urls')),
+    path('api/accounts/', include('accounts.urls')),
     path('api/admin/', include('accounts.admin_urls')),
 ]
 
