@@ -1,10 +1,28 @@
 import os
-from django.http import FileResponse
+import logging
+
+from django.core.cache import cache
+from django.db import connection
+from django.http import FileResponse, JsonResponse
+from django.views.decorators.http import require_GET
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
 from .models import Operation, InputFile
+
+
+@require_GET
+def health(request):
+    """Verifie la base et Redis sans exposer de details d'infrastructure."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+        cache.get('pdfly:health')
+    except Exception:
+        logging.getLogger(__name__).exception('PDFly health check failed')
+        return JsonResponse({'status': 'unavailable'}, status=503)
+    return JsonResponse({'status': 'ok'})
 
 
 class BaseOriginalFileView(APIView):

@@ -8,7 +8,9 @@ from core.models import Operation, InputFile
 from core.utils import ensure_operation_dir
 from merge.models import MergeConfig
 from merge.tasks import merge_pdfs, _resolve_target_dimensions
-from conftest import make_pdf_bytes, make_encrypted_pdf_bytes
+from conftest import (
+    make_pdf_bytes, make_encrypted_pdf_bytes, make_permissions_only_pdf_bytes,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -31,6 +33,25 @@ def make_operation():
 
 
 # --- Nominal cases ---
+
+@pytest.mark.parametrize('algorithm', ['AES-128', 'AES-256'])
+def test_merge_pdfs_accepts_permissions_only_pdf(algorithm):
+    operation = make_operation()
+    original = make_permissions_only_pdf_bytes(algorithm)
+    source = add_input_file(operation, 'permissions.pdf', original, 0)
+    add_input_file(operation, 'other.pdf', make_pdf_bytes('Other content'), 1)
+
+    merge_pdfs(str(operation.id))
+
+    operation.refresh_from_db()
+    assert operation.status == Operation.STATUS_SUCCESS
+    reader = PdfReader(os.path.join(operation.get_work_dir(), 'result.pdf'))
+    assert len(reader.pages) == 2
+    assert 'Test content' in reader.pages[0].extract_text()
+    assert 'Other content' in reader.pages[1].extract_text()
+    with open(source.storage_path, 'rb') as file:
+        assert file.read() == original
+
 
 def test_merge_pdfs_success_preserves_original_sizes():
     operation = make_operation()

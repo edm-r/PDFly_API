@@ -212,3 +212,18 @@ def make_encrypted_pdf_bytes(password='secret', text='Protected content'):
     writer.write(out)
     out.seek(0)
     return out.read()
+
+
+def make_permissions_only_pdf_bytes(algorithm='AES-128'):
+    """PDF lisible sans mot de passe, avec restrictions de modification."""
+    from pypdf import PdfReader, PdfWriter
+    from pypdf.constants import UserAccessPermissions
+
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(make_pdf_bytes())))
+    writer.encrypt(
+        user_password='', owner_password='test-owner-password',
+        algorithm=algorithm, permissions_flag=UserAccessPermissions.PRINT,
+    )
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()

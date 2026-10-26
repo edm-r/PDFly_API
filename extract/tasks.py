@@ -1,4 +1,5 @@
 import os
+import tempfile
 import zipfile
 from celery import shared_task
 
@@ -164,13 +165,25 @@ def extract_searchable_pdf(self, operation_id):
             )
 
             ocr_out_path = os.path.join(work_dir, f'ocr_{idx}.pdf')
-            ocrmypdf.ocr(
-                input_file.storage_path,
-                ocr_out_path,
-                language=language,
-                skip_text=True,
-                progress_bar=False,
-            )
+            # OCRmyPDF refuse tout chiffrement, meme si le PDF s'ouvre sans
+            # mot de passe. Conserver l'original et nettoyer la copie de
+            # travail egalement en cas d'echec du traitement.
+            with tempfile.TemporaryDirectory(
+                prefix=f'ocr_input_{idx}_', dir=work_dir,
+            ) as temp_dir:
+                ocr_input_path = input_file.storage_path
+                if reader.is_encrypted:
+                    import pikepdf
+                    ocr_input_path = os.path.join(temp_dir, 'input.pdf')
+                    with pikepdf.open(input_file.storage_path, password='') as pdf:
+                        pdf.save(ocr_input_path)
+                ocrmypdf.ocr(
+                    ocr_input_path,
+                    ocr_out_path,
+                    language=language,
+                    skip_text=True,
+                    progress_bar=False,
+                )
             ocr_output_paths.append(ocr_out_path)
 
         writer = PdfWriter()

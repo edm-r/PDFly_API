@@ -13,7 +13,9 @@ from extract.tasks import (
     extract_searchable_pdf,
     extract_images,
 )
-from conftest import make_pdf_bytes, make_multi_page_pdf_bytes
+from conftest import (
+    make_pdf_bytes, make_multi_page_pdf_bytes, make_permissions_only_pdf_bytes,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -317,6 +319,50 @@ def test_extract_text_missing_config_fails():
 
 
 # --- extract_searchable_pdf (mode 3) ---
+
+@pytest.mark.parametrize('algorithm', ['AES-128', 'AES-256'])
+def test_searchable_pdf_accepts_permissions_only_without_changing_source(algorithm):
+    original = make_permissions_only_pdf_bytes(algorithm)
+    operation = _make_operation_from_bytes(
+        [original], {'extract_mode': ExtractConfig.MODE_SEARCHABLE_PDF},
+    )
+
+    extract_searchable_pdf(str(operation.id))
+
+    operation.refresh_from_db()
+    assert operation.status == Operation.STATUS_SUCCESS
+    reader = PdfReader(os.path.join(operation.get_work_dir(), 'result.pdf'))
+    assert 'Test content' in reader.pages[0].extract_text()
+    source = InputFile.objects.get(operation=operation)
+    with open(source.storage_path, 'rb') as file:
+        assert file.read() == original
+    assert not any(
+        name.startswith('ocr_input_') for name in os.listdir(operation.get_work_dir())
+    )
+
+
+def test_searchable_pdf_cleans_decrypted_copy_on_failure(monkeypatch):
+    original = make_permissions_only_pdf_bytes()
+    operation = _make_operation_from_bytes(
+        [original], {'extract_mode': ExtractConfig.MODE_SEARCHABLE_PDF},
+    )
+
+    def fail_ocr(input_path, *args, **kwargs):
+        assert not PdfReader(input_path).is_encrypted
+        raise RuntimeError('OCR test failure')
+
+    monkeypatch.setattr('ocrmypdf.ocr', fail_ocr)
+    with pytest.raises(RuntimeError, match='OCR test failure'):
+        extract_searchable_pdf(str(operation.id))
+
+    operation.refresh_from_db()
+    assert operation.status == Operation.STATUS_FAILED
+    assert not any(
+        name.startswith('ocr_input_') for name in os.listdir(operation.get_work_dir())
+    )
+    source = InputFile.objects.get(operation=operation)
+    with open(source.storage_path, 'rb') as file:
+        assert file.read() == original
 
 def test_extract_searchable_pdf_scanned_document_becomes_searchable():
     operation = _make_operation(

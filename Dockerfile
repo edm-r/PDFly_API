@@ -20,14 +20,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-RUN git clone --depth 1 https://github.com/agl/jbig2enc.git . \
+ARG JBIG2ENC_REF=4553595aa094cad7d55c4efc9657ea31db23c742
+RUN git init . \
+    && git remote add origin https://github.com/agl/jbig2enc.git \
+    && git fetch --depth 1 origin "$JBIG2ENC_REF" \
+    && git checkout --detach FETCH_HEAD \
     && ./autogen.sh \
     && ./configure \
     && make -j"$(nproc)" \
     && make install DESTDIR=/out
 
 # --- Etape 2 : image d'execution ---
-FROM python:3.12-slim
+FROM python:3.12-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \

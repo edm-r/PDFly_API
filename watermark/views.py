@@ -13,7 +13,7 @@ from core.utils import (
     purge_operation_files,
     generate_thumbnail,
     get_pdf_page_count,
-    check_pdf_encrypted,
+    pdf_requires_password,
 )
 from .models import WatermarkConfig
 from .serializers import (
@@ -81,13 +81,13 @@ class WatermarkOperationCreateView(APIView):
                 for chunk in file.chunks():
                     dest.write(chunk)
 
-            if check_pdf_encrypted(file_path):
+            if pdf_requires_password(file_path):
                 operation.delete()
                 purge_operation_files(operation.id)
                 return Response(
                     {'error': (
                         f'Le fichier "{file.name}" est protege par un '
-                        f'mot de passe. Veuillez fournir un fichier '
+                        "mot de passe d'ouverture. Veuillez fournir un fichier "
                         f'deverrouille.'
                     )},
                     status=status.HTTP_400_BAD_REQUEST,

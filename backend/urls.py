@@ -1,7 +1,9 @@
 from django.conf import settings
 from django.urls import path, include
+from core.views import health
 
 urlpatterns = [
+    path('api/health/', health, name='health'),
     path('api/merge/', include('merge.urls')),
     path('api/watermark/', include('watermark.urls')),
     path('api/compress/', include('compress.urls')),

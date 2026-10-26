@@ -57,8 +57,10 @@ def persist_input_files(
     """
     Ecrit les fichiers dans l'espace de travail de l'operation, cree les
     InputFile correspondants et genere les vignettes.
-    Leve ValueError si un fichier est protege par mot de passe et que
-    reject_encrypted est vrai. Le module protection/deverrouillage est le
+    Leve ValueError si un fichier exige un mot de passe d'ouverture et que
+    reject_encrypted est vrai. Les restrictions seules (mot de passe
+    utilisateur vide) sont acceptees sans reecrire le fichier original.
+    Le module protection/deverrouillage est le
     seul a devoir passer reject_encrypted=False (action deverrouiller),
     puisqu'il a justement besoin d'accepter un fichier chiffre en entree.
     """
@@ -77,9 +79,10 @@ def persist_input_files(
             for chunk in file.chunks():
                 dest.write(chunk)
 
-        if reject_encrypted and check_pdf_encrypted(file_path):
+        if reject_encrypted and pdf_requires_password(file_path):
             raise ValueError(
-                f'Le fichier "{file.name}" est protege par un mot de passe. '
+                f'Le fichier "{file.name}" est protege par un mot de passe '
+                "d'ouverture. "
                 f'Veuillez fournir un fichier deverrouille.'
             )
 
@@ -158,7 +161,7 @@ def get_pdf_page_count(pdf_path):
     try:
         from pypdf import PdfReader
         reader = PdfReader(pdf_path)
-        if reader.is_encrypted:
+        if reader.is_encrypted and not reader.decrypt(''):
             return None
         return len(reader.pages)
     except Exception:
@@ -166,10 +169,25 @@ def get_pdf_page_count(pdf_path):
 
 
 def check_pdf_encrypted(pdf_path):
+    """Detecte tout chiffrement, y compris les restrictions sans mot de passe."""
     try:
         from pypdf import PdfReader
         reader = PdfReader(pdf_path)
         return reader.is_encrypted
+    except Exception:
+        return False
+
+
+def pdf_requires_password(pdf_path):
+    """Distingue un mot de passe d'ouverture des restrictions proprietaire.
+
+    is_encrypted reste vrai meme apres un dechiffrement reussi. Tester
+    uniquement ce drapeau rejette donc aussi les PDF lisibles sans saisie.
+    """
+    try:
+        from pypdf import PdfReader
+        reader = PdfReader(pdf_path)
+        return reader.is_encrypted and not reader.decrypt('')
     except Exception:
         return False
 

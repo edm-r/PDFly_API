@@ -65,10 +65,10 @@ def merge_pdfs(self, operation_id):
 
             reader = PdfReader(input_file.storage_path)
 
-            if reader.is_encrypted:
+            if reader.is_encrypted and not reader.decrypt(''):
                 raise ValueError(
                     f'Le fichier "{input_file.original_filename}" est '
-                    f'protege par un mot de passe.'
+                    "protege par un mot de passe d'ouverture."
                 )
 
             page_count = len(reader.pages)
