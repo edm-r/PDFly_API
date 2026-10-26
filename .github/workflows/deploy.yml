@@ -1,0 +1,135 @@
+name: PDFly backend
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Récupérer le commit à valider
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Construire l'image backend et ses dépendances PDF/OCR
+        run: docker build --tag pdfly-backend-ci:local .
+      - name: Exécuter pytest avec Redis isolé
+        run: |
+          set -euo pipefail
+          # Ces 17 tests attendent des documents privés absents du dépôt.
+          # Aucun module complet n'est exclu ; remplacer ces fixtures à terme.
+          excluded_tests=(
+            extract/tests/test_tasks.py::test_extract_text_classic_digital_document
+            extract/tests/test_tasks.py::test_extract_text_classic_scanned_document_finds_no_text
+            extract/tests/test_tasks.py::test_extract_text_auto_ocr_scanned_document_uses_real_ocr
+            extract/tests/test_tasks.py::test_extract_text_auto_ocr_digital_document_skips_ocr
+            extract/tests/test_tasks.py::test_extract_text_auto_ocr_mixed_documents_only_ocrs_scanned_pages
+            extract/tests/test_tasks.py::test_extract_text_docx_format_produces_valid_document
+            extract/tests/test_tasks.py::test_extract_text_docx_no_text_found_has_placeholder
+            extract/tests/test_tasks.py::test_extract_text_rejects_beyond_page_limit
+            extract/tests/test_tasks.py::test_extract_searchable_pdf_scanned_document_becomes_searchable
+            extract/tests/test_tasks.py::test_extract_searchable_pdf_preserves_existing_text_layer
+            extract/tests/test_tasks.py::test_extract_searchable_pdf_combines_multiple_files
+            extract/tests/test_tasks.py::test_extract_searchable_pdf_rejects_beyond_page_limit
+            extract/tests/test_tasks.py::test_extract_images_from_scanned_documents
+            extract/tests/test_tasks.py::test_extract_images_respects_page_range
+            extract/tests/test_tasks.py::test_extract_images_rejects_beyond_page_limit
+            metadata/tests/test_tasks.py::test_read_original_metadata_real_document
+            metadata/tests/test_tasks.py::test_rewrite_clear_all_removes_xmp_metadata_stream
+          )
+          pytest_args=(-q --tb=short -o cache_dir=/tmp/pytest-cache)
+          for test_id in "${excluded_tests[@]}"; do
+            pytest_args+=("--deselect=$test_id")
+          done
+          docker run --rm --network host \
+            -e REDIS_URL=redis://127.0.0.1:6379/15 \
+            -e DJANGO_DB_PATH=/tmp/test.sqlite3 \
+            -e DJANGO_DEBUG=true \
+            -e ALLOWED_HOSTS=testserver,localhost,127.0.0.1 \
+            -e OMP_THREAD_LIMIT=1 \
+            pdfly-backend-ci:local sh -ec '
+              python -m venv --system-site-packages /tmp/test-venv
+              /tmp/test-venv/bin/pip install --no-cache-dir -r requirements-dev.txt
+              exec /tmp/test-venv/bin/pytest "$@"
+            ' pytest "${pytest_args[@]}"
+
+  deploy:
+    name: Déployer backend
+    needs: validate
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: pdfly-backend-production
+      cancel-in-progress: false
+    steps:
+      # Aucun checkout ici : la commande forcée du serveur valide la cible et le SHA.
+      - name: Appeler le déploiement ciblé sur le serveur
+        env:
+          PDFLY_SSH_HOST: ${{ secrets.PDFLY_SSH_HOST }}
+          PDFLY_SSH_USER: ${{ secrets.PDFLY_SSH_USER }}
+          PDFLY_SSH_PORT: ${{ secrets.PDFLY_SSH_PORT }}
+          PDFLY_SSH_PRIVATE_KEY: ${{ secrets.PDFLY_SSH_PRIVATE_KEY }}
+          PDFLY_SSH_KNOWN_HOSTS: ${{ secrets.PDFLY_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${PDFLY_SSH_HOST:?Secret PDFLY_SSH_HOST manquant}"
+          : "${PDFLY_SSH_USER:?Secret PDFLY_SSH_USER manquant}"
+          : "${PDFLY_SSH_PRIVATE_KEY:?Secret PDFLY_SSH_PRIVATE_KEY manquant}"
+          : "${PDFLY_SSH_KNOWN_HOSTS:?Secret PDFLY_SSH_KNOWN_HOSTS manquant}"
+          ssh_port="${PDFLY_SSH_PORT:-22}"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$PDFLY_SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$PDFLY_SSH_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ "$ssh_port" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$ssh_port >= 1 && 10#$ssh_port <= 65535 ))
+
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/pdfly-ssh.XXXXXX")
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$PDFLY_SSH_PRIVATE_KEY" | tr -d '\r' > "$ssh_dir/key"
+          printf '%s\n' "$PDFLY_SSH_KNOWN_HOSTS" | tr -d '\r' > "$ssh_dir/known_hosts"
+          host_lookup="$PDFLY_SSH_HOST"
+          if [[ "$ssh_port" != 22 ]]; then
+            host_lookup="[$PDFLY_SSH_HOST]:$ssh_port"
+          fi
+          ssh-keygen -F "$host_lookup" -f "$ssh_dir/known_hosts" > /dev/null
+
+          ssh -T \
+            -p "$ssh_port" -l "$PDFLY_SSH_USER" \
+            -i "$ssh_dir/key" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=4 \
+            "$PDFLY_SSH_HOST" \
+            "deploy backend $GITHUB_SHA"
